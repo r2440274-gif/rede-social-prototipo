@@ -1,0 +1,13 @@
+# Local server state and user uploads
+server/data/
+*.sqlite3
+*.sqlite3-*
+
+# Android/Gradle outputs and per-machine configuration
+.gradle/
+**/.gradle/
+**/build/
+local.properties
+**/local.properties
+*.jks
+*.keystore
