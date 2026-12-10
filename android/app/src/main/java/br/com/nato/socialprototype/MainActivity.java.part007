@@ -1,0 +1,30 @@
+                    for (String key:names) { String value = json.optString(key, ""); writeUtf8(out,"--"+boundary+"\r\nContent-Disposition: form-data; name=\""+key+"\"\r\n\r\n"+value+"\r\n"); }
+                    String mime = getContentResolver().getType(file); if (mime == null) mime="application/octet-stream";
+                    writeUtf8(out,"--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\""+safeFilename(displayName(file))+"\"\r\nContent-Type: "+mime+"\r\n\r\n");
+                    try (InputStream in=getContentResolver().openInputStream(file)) { if (in==null) throw new Exception("Não foi possível ler o arquivo."); byte[] buf=new byte[16384]; int n; while((n=in.read(buf))!=-1) out.write(buf,0,n); }
+                    writeUtf8(out,"\r\n--"+boundary+"--\r\n");
+                }
+            } else if (json != null) { c.setDoOutput(true); c.setRequestProperty("Content-Type","application/json; charset=utf-8"); try(DataOutputStream out=new DataOutputStream(c.getOutputStream())) { out.write(json.toString().getBytes(StandardCharsets.UTF_8)); } }
+            int code=c.getResponseCode(); InputStream stream=code>=200&&code<400?c.getInputStream():c.getErrorStream(); String response="";
+            if(stream!=null) { ByteArrayOutputStream bytes=new ByteArrayOutputStream(); byte[] buf=new byte[4096]; int n; while((n=stream.read(buf))!=-1) bytes.write(buf,0,n); response=bytes.toString("UTF-8"); stream.close(); }
+            if(code<200||code>=300) throw new Exception("HTTP "+code+(response.isEmpty()?"":": "+response.substring(0,Math.min(180,response.length())))); return response;
+        } finally { c.disconnect(); }
+    }
+
+    private void validateBase(String value) throws Exception {
+        URL u = new URL(value);
+        String scheme = u.getProtocol().toLowerCase(); String host = u.getHost().toLowerCase();
+        boolean testHost = host.equals("localhost") || host.equals("127.0.0.1") || (host.equals("::1") || host.equals("[::1]") ) || host.equals("10.0.2.2");
+        if (!scheme.equals("https") && !(scheme.equals("http") && testHost))
+            throw new Exception("Servidores online exigem HTTPS; HTTP só funciona em localhost de teste.");
+        if (u.getUserInfo() != null || u.getQuery() != null || u.getRef() != null) throw new Exception("URL base inválida.");
+    }
+
+    private void loadRemoteImage(String url, ImageView view) {
+        images.execute(() -> { HttpURLConnection c=null; try { URL imageUrl=new URL(url); validateBase(imageUrl.getProtocol()+"://"+imageUrl.getAuthority()); c=(HttpURLConnection)imageUrl.openConnection(); c.setConnectTimeout(12000); c.setReadTimeout(20000); c.connect(); Bitmap bmp=BitmapFactory.decodeStream(c.getInputStream()); if(bmp!=null) runOnUiThread(() -> view.setImageBitmap(bmp)); }
+            catch(Exception ignored) {} finally { if(c!=null)c.disconnect(); } });
+    }
+    private void loadUriInto(Uri uri, ImageView view, int max) {
+        images.execute(() -> { try(InputStream in=getContentResolver().openInputStream(uri)) { Bitmap b=BitmapFactory.decodeStream(in); if(b!=null) runOnUiThread(() -> view.setImageBitmap(b)); } catch(Exception ignored) {} });
+    }
+    private String resolveMedia(String media) { try { return new URL(new URL(prefs.getString("api", "").replaceAll("/+$", "")+"/"), media).toString(); } catch(Exception e) { return media; } }

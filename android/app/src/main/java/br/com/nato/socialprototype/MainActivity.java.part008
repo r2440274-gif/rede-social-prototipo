@@ -1,0 +1,16 @@
+    private String hashtags(Object o) { if(o==null || o==JSONObject.NULL) return ""; if(o instanceof JSONArray) { JSONArray a=(JSONArray)o; StringBuilder s=new StringBuilder(); for(int i=0;i<a.length();i++){ if(s.length()>0)s.append("  "); s.append(a.optString(i)); } return s.toString(); } return String.valueOf(o); }
+    private String displayName(Uri uri) { try(android.database.Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){ if(c!=null&&c.moveToFirst())return c.getString(0); }catch(Exception ignored){} return "arquivo"; }
+    private String safeError(Exception e) { String s=e.getMessage(); if(s==null||s.isEmpty())return "erro de conexão"; return s.length()>220?s.substring(0,220):s; }
+    private String safeFilename(String s) { return s.replaceAll("[^A-Za-z0-9._-]", "_"); }
+    private String encodePath(String s) { try{return java.net.URLEncoder.encode(s,"UTF-8").replace("+","%20");}catch(Exception e){return s;} }
+    private Uri parseUri(String s) { try{return s==null||s.isEmpty()?null:Uri.parse(s);}catch(Exception e){return null;} }
+    private void writeUtf8(DataOutputStream out, String s) throws Exception { out.write(s.getBytes(StandardCharsets.UTF_8)); }
+    private void toast(String s) { android.widget.Toast.makeText(this,s,android.widget.Toast.LENGTH_LONG).show(); }
+    private int dp(int n) { return (int)(n*getResources().getDisplayMetrics().density+0.5f); }
+    private LinearLayout row() { LinearLayout l=new LinearLayout(this); l.setOrientation(LinearLayout.HORIZONTAL); return l; }
+    private LinearLayout panel() { LinearLayout l=new LinearLayout(this); l.setOrientation(LinearLayout.HORIZONTAL); l.setPadding(dp(13),dp(12),dp(13),dp(12)); l.setBackground(round(PANEL,18)); LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2); p.bottomMargin=dp(12); l.setLayoutParams(p); return l; }
+    private TextView text(String s,int size,int color,boolean bold) { TextView t=new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(color); if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD); return t; }
+    private Button button(String s) { Button b=new Button(this); b.setText(s); b.setTextColor(TEXT); b.setTextSize(13); b.setAllCaps(false); b.setBackground(round(PINK,24)); return b; }
+    private GradientDrawable round(int color,int radius) { GradientDrawable d=new GradientDrawable(); d.setColor(color); d.setCornerRadius(dp(radius)); return d; }
+    @Override protected void onDestroy() { super.onDestroy(); net.shutdown(); images.shutdown(); }
+}
