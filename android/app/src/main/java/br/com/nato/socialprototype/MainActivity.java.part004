@@ -1,0 +1,37 @@
+        if (prefs.getString("api", "").isEmpty()) { new AlertDialog.Builder(this).setMessage("Configure primeiro o servidor da API nas configurações.").setPositiveButton("OK", null).show(); return; }
+        if (prefs.getString("authToken", "").isEmpty()) { new AlertDialog.Builder(this).setMessage("Entre ou crie uma conta antes de publicar.").setPositiveButton("Conta", (d,w) -> accountDialog()).setNegativeButton("Cancelar", null).show(); return; }
+        LinearLayout form = new LinearLayout(this); form.setOrientation(LinearLayout.VERTICAL); form.setPadding(dp(4),0,dp(4),0);
+        EditText caption = field("Legenda (opcional)", pendingCaption); caption.setSingleLine(false); caption.setMinLines(2); caption.setMaxLines(5);
+        EditText tags = field("Hashtags (opcional, ex.: #arte #foto)", pendingTags); tags.setSingleLine(false); form.addView(caption); form.addView(tags);
+        TextView selected = text("Nenhum arquivo selecionado", 13, MUTED, false); form.addView(selected);
+        new AlertDialog.Builder(this).setTitle("Nova publicação").setMessage("Selecione uma foto, vídeo ou GIF para enviar.").setView(form)
+            .setNeutralButton("Escolher mídia", (d,w) -> { pendingCaption = caption.getText().toString(); pendingTags = tags.getText().toString(); pickerAction = 1; pickMedia(PICK_MEDIA); })
+            .setNegativeButton("Cancelar", null).setPositiveButton("Publicar", (d,w) -> {
+                if (pendingPostMedia == null) { toast("Escolha uma mídia antes de publicar."); return; }
+                Uri media = pendingPostMedia; pendingPostMedia = null; pendingCaption = ""; pendingTags = "";
+                JSONObject fields = new JSONObject(); try { fields.put("caption", caption.getText().toString()); fields.put("hashtags", tags.getText().toString()); } catch(Exception ignored) {}
+                uploadPost(media, fields);
+            }).show();
+        if (pendingPostMedia != null) selected.setText("Selecionado: " + displayName(pendingPostMedia));
+    }
+    private Uri pendingPostMedia;
+    private String pendingCaption = "", pendingTags = "";
+
+    private EditText field(String hint, String value) {
+        EditText e = new EditText(this); e.setHint(hint); e.setText(value); e.setTextColor(TEXT); e.setHintTextColor(MUTED); e.setPadding(dp(10),dp(8),dp(10),dp(8)); return e;
+    }
+
+    private void pickMedia(int request) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("*/*");
+        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"}); i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(i, request);
+    }
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data); if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData(); try { getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch(Exception ignored) {}
+        if (requestCode == PICK_PROFILE) { profileImageUri = uri; prefs.edit().putString("profileImage", uri.toString()).apply(); showHome(); }
+        else if (requestCode == PICK_MEDIA) { pendingPostMedia = uri; publishDialog(); }
+    }
+
+    private void loadFeed() {
+        final String base = prefs.getString("api", ""); if (base.isEmpty()) return;

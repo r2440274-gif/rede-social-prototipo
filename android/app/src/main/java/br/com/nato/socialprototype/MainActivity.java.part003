@@ -1,0 +1,37 @@
+            new AlertDialog.Builder(this).setTitle("Conta: " + prefs.getString("accountName", ""))
+                .setMessage("Sessão iniciada. Publicações ficam vinculadas a esta conta.")
+                .setNegativeButton("Sair", (d,w) -> { final String oldToken = prefs.getString("authToken", ""); net.execute(() -> { try { request("POST", "/auth/logout", new JSONObject(), null, oldToken); } catch(Exception ignored) {} }); prefs.edit().remove("authToken").remove("accountId").remove("accountName").apply(); showHome(); })
+                .setPositiveButton("OK", null).show(); return;
+        }
+        LinearLayout form = new LinearLayout(this); form.setOrientation(LinearLayout.VERTICAL);
+        EditText username = field("Nome de usuário", ""); username.setSingleLine(true);
+        EditText password = field("Senha (mínimo 10 caracteres)", ""); password.setSingleLine(true); password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        form.addView(username); form.addView(password);
+        new AlertDialog.Builder(this).setTitle("Entrar ou criar conta")
+            .setMessage("Use HTTPS para servidores online. HTTP só é aceito em localhost de teste.")
+            .setView(form).setNegativeButton("Cancelar", null)
+            .setNeutralButton("Criar conta", (d,w) -> authenticate(username.getText().toString().trim(), password.getText().toString(), true))
+            .setPositiveButton("Entrar", (d,w) -> authenticate(username.getText().toString().trim(), password.getText().toString(), false)).show();
+    }
+
+    private void authenticate(String username, String password, boolean register) {
+        if (prefs.getString("api", "").isEmpty()) { toast("Configure primeiro a URL do servidor."); return; }
+        JSONObject body = new JSONObject(); try { body.put("username", username); body.put("password", password); } catch(Exception ignored) {}
+        net.execute(() -> { try {
+            JSONObject result = new JSONObject(request("POST", register ? "/auth/register" : "/auth/login", body, null, null));
+            prefs.edit().putString("authToken", result.getString("token")).putString("accountName", result.getString("username")).putInt("accountId", result.getInt("user_id")).apply();
+            runOnUiThread(() -> { toast(register ? "Conta criada e conectada." : "Sessão iniciada."); showHome(); });
+        } catch(Exception e) { runOnUiThread(() -> toast("Não foi possível autenticar: " + safeError(e))); } });
+    }
+
+    private void profileDialog() {
+        LinearLayout form = new LinearLayout(this); form.setOrientation(LinearLayout.VERTICAL); form.setPadding(dp(4),0,dp(4),0);
+        EditText name = field("Nome", prefs.getString("name", "Nato"));
+        EditText bio = field("Bio", prefs.getString("bio", "")); bio.setSingleLine(false); bio.setMinLines(2); bio.setMaxLines(4);
+        form.addView(name); form.addView(bio);
+        new AlertDialog.Builder(this).setTitle("Seu perfil").setMessage("Nome, bio e foto ficam salvos somente neste aparelho.").setView(form)
+            .setNeutralButton("Trocar foto", (d,w) -> { pickerAction = 2; pickMedia(PICK_PROFILE); })
+            .setNegativeButton("Cancelar", null).setPositiveButton("Salvar", (d,w) -> { prefs.edit().putString("name", name.getText().toString().trim()).putString("bio", bio.getText().toString().trim()).apply(); showHome(); }).show();
+    }
+
+    private void publishDialog() {
