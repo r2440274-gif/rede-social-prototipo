@@ -1,0 +1,30 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'br.com.nato.socialprototype'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'br.com.nato.socialprototype'
+        minSdk 24
+        targetSdk 32
+        versionCode 1
+        versionName '0.1-experimental'
+    }
+}
+
+// Reassemble the original source from text-only parts kept in version control.
+def mainActivityParts = fileTree('src/main/java') { include '**/MainActivity.java.part*' }
+def generatedMainJava = layout.buildDirectory.dir('generated/sources/main/java')
+tasks.register('assembleMainActivitySource') {
+    inputs.files(mainActivityParts)
+    outputs.dir(generatedMainJava)
+    doLast {
+        def parts = mainActivityParts.files.sort { a, b -> a.name <=> b.name }
+        if (parts.isEmpty()) throw new GradleException('MainActivity.java source parts are missing')
+        def out = new File(generatedMainJava.get().asFile, 'br/com/nato/socialprototype/MainActivity.java')
+        out.parentFile.mkdirs()
+        out.setText(parts.collect { it.getText('UTF-8') }.join(''), 'UTF-8')
+    }
+}
+android.sourceSets.main.java.srcDir(generatedMainJava)
+tasks.named('preBuild').configure { dependsOn('assembleMainActivitySource') }
