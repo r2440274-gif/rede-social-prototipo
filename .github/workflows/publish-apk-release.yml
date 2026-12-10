@@ -1,0 +1,107 @@
+name: Publish experimental APK and source release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'downloads/rede-social-v2.apk.base64.part*'
+      - '.github/workflows/publish-apk-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify, assemble, and publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          import tempfile
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          import zipfile
+          from pathlib import Path
+
+          encoded = "".join(p.read_text(encoding="ascii") for p in sorted(Path("downloads").glob("rede-social-v2.apk.base64.part*")))
+          apk = base64.b64decode(encoded, validate=True)
+          expected_sha256 = "deddaf21d0da89e1af5ff418d0db19c8b3058d1820ae12a27670ca22b8095b38"
+          actual_sha256 = hashlib.sha256(apk).hexdigest()
+          if actual_sha256 != expected_sha256 or not apk.startswith(b"PK"):
+              raise SystemExit(f"APK validation failed: sha256={actual_sha256}")
+
+          server_parts = sorted(Path("server").glob("server.py.part*"))
+          android_parts = sorted(Path("android/app/src/main/java/br/com/nato/socialprototype").glob("MainActivity.java.part*"))
+          if not server_parts or not android_parts:
+              raise SystemExit("Source parts missing; refusing to create release")
+          server_source = "".join(p.read_text(encoding="utf-8") for p in server_parts)
+          android_source = "".join(p.read_text(encoding="utf-8") for p in android_parts)
+          source_zip = Path(tempfile.gettempdir()) / "rede-social-prototipo-source.zip"
+          with zipfile.ZipFile(source_zip, "w", zipfile.ZIP_DEFLATED) as archive:
+              for path in Path(".").rglob("*"):
+                  if not path.is_file():
+                      continue
+                  rel = path.as_posix().lstrip("./")
+                  if rel.startswith((".git/", ".gradle/", "server/__pycache__/", "android/.gradle/", "android/build/", "android/app/build/", "downloads/")):
+                      continue
+                  if path.name == "server.py" or ".part" in path.name:
+                      continue
+                  archive.write(path, rel)
+              archive.writestr("server/server.py", server_source)
+              archive.writestr("android/app/src/main/java/br/com/nato/socialprototype/MainActivity.java", android_source)
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          api = f"https://api.github.com/repos/{repo}"
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "experimental-apk-publisher",
+          }
+
+          def request(method, url, body=None, content_type="application/json"):
+              h = dict(headers)
+              if body is not None:
+                  h["Content-Type"] = content_type
+              req = urllib.request.Request(url, data=body, headers=h, method=method)
+              with urllib.request.urlopen(req, timeout=60) as response:
+                  raw = response.read()
+                  return json.loads(raw) if raw else None
+
+          tag = "test-apk-v0.1.0"
+          try:
+              release = request("GET", f"{api}/releases/tags/{tag}")
+          except urllib.error.HTTPError as exc:
+              if exc.code != 404:
+                  raise
+              release = request("POST", f"{api}/releases", json.dumps({
+                  "tag_name": tag,
+                  "target_commitish": "main",
+                  "name": "APK de teste v0.1-experimental",
+                  "body": "APK experimental para testes; não é uma versão de produção. O servidor da API não está hospedado. Fontes completos também estão anexados. SHA-256 do APK: " + expected_sha256,
+                  "draft": False,
+                  "prerelease": True,
+              }).encode())
+
+          upload_base = release["upload_url"].split("{", 1)[0]
+          for asset_name, content, mime in [
+              ("rede-social-v2.apk", apk, "application/vnd.android.package-archive"),
+              ("rede-social-prototipo-source.zip", source_zip.read_bytes(), "application/zip"),
+          ]:
+              for asset in release.get("assets", []):
+                  if asset.get("name") == asset_name:
+                      request("DELETE", f"{api}/releases/assets/{asset['id']}")
+              url = upload_base + "?name=" + urllib.parse.quote(asset_name)
+              result = request("POST", url, content, mime)
+              print(f"Published {result['name']} ({result['size']} bytes): {result['browser_download_url']}")
+          PY
