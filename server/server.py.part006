@@ -1,0 +1,69 @@
+                if name in fields or (name == "file" and file_bytes is not None):
+                    raise ValueError(f"duplicate field: {name}")
+                payload = part.get_payload(decode=True) or b""
+                if name == "file":
+                    file_bytes = payload
+                    original_filename = part.get_filename()
+                else:
+                    fields[name] = payload
+            def text_field(field: str, default: str = "") -> str:
+                try:
+                    return fields.get(field, default.encode()).decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise ValueError(f"{field} must be UTF-8 text") from exc
+            current_user = self.auth_user()
+            if current_user is None:
+                return
+            user_id, username = current_user
+            caption = clean_text(text_field("caption"), "caption", MAX_CAPTION_CHARS)
+            hashtags = parse_hashtags(text_field("hashtags"))
+            if file_bytes is None or not original_filename:
+                raise ValueError("file is required")
+            if not file_bytes:
+                raise ValueError("file cannot be empty")
+            if len(file_bytes) > MAX_FILE_BYTES:
+                self.send_json(413, {"error": "file exceeds 10 MiB limit"})
+                return
+            ext = Path(original_filename.replace("\\", "/")).suffix.lower()
+            if ext not in ALLOWED_EXTENSIONS:
+                self.send_json(415, {"error": "unsupported media extension"})
+                return
+            media_type = detect_media(file_bytes, ext)
+            if media_type is None:
+                self.send_json(415, {"error": "media content does not match an allowed file type"})
+                return
+            media_name = f"{uuid.uuid4().hex}{ext}"
+        except (ValueError, UnicodeError, Exception) as exc:
+            # Parsing and validation errors are client errors; do not expose internals.
+            self.send_json(400, {"error": str(exc)[:200] or "invalid multipart request"})
+            return
+        target = UPLOAD_DIR / media_name
+        try:
+            with target.open("xb") as f:
+                f.write(file_bytes)
+            try:
+                os.chmod(target, 0o600)
+            except OSError:
+                pass
+            with sqlite3.connect(DB_PATH, timeout=5) as db:
+                cur = db.execute("INSERT INTO posts(username, caption, hashtags, media_name, media_type, user_id) VALUES (?, ?, ?, ?, ?, ?)",
+                                 (username, caption, json.dumps(hashtags, ensure_ascii=False), media_name, media_type, user_id))
+                post_id = cur.lastrowid
+            self.send_json(201, {"id": post_id, "username": username, "caption": caption, "hashtags": hashtags,
+                                 "media_url": f"/media/{media_name}", "media_type": media_type, "views": 0})
+        except (OSError, sqlite3.Error):
+            try:
+                target.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self.send_json(500, {"error": "could not save post"})
+
+    def do_PATCH(self) -> None:
+        path, _ = self.route()
+        match = re.fullmatch(r"/posts/([1-9][0-9]*)(?:/edit)?", path)
+        if not match:
+            self.send_json(404, {"error": "not found"})
+            return
+        current_user = self.auth_user()
+        if current_user is None:
+            return
