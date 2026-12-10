@@ -1,0 +1,65 @@
+        if set(payload) != {"username", "password"} or not isinstance(payload.get("username"), str) or not isinstance(payload.get("password"), str):
+            self.send_json(400, {"error": "username and password are required"})
+            return
+        username = payload["username"].strip()
+        password = payload["password"]
+        try:
+            with sqlite3.connect(DB_PATH, timeout=5) as db:
+                row = db.execute("SELECT id,username,password_salt,password_hash FROM users WHERE username_key=?",
+                                 (username.casefold(),)).fetchone()
+                if row is None or len(password) > MAX_PASSWORD_CHARS:
+                    self.send_json(401, {"error": "invalid username or password"})
+                    return
+                _, computed = hash_password(password, row[2])
+                if not hmac.compare_digest(computed, row[3]):
+                    self.send_json(401, {"error": "invalid username or password"})
+                    return
+                token = issue_session(db, row[0])
+            self.send_json(200, {"user_id": row[0], "username": row[1], "token": token})
+        except ValueError:
+            self.send_json(401, {"error": "invalid username or password"})
+        except sqlite3.Error:
+            self.send_json(500, {"error": "could not sign in"})
+
+    def auth_user(self) -> tuple[int, str] | None:
+        value = self.headers.get("Authorization", "")
+        if not value.startswith("Bearer "):
+            self.send_json(401, {"error": "sign in required"})
+            return None
+        token = value[7:].strip()
+        if not token or len(token) > 256:
+            self.send_json(401, {"error": "invalid or expired session"})
+            return None
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        try:
+            with sqlite3.connect(DB_PATH, timeout=5) as db:
+                row = db.execute("SELECT users.id,users.username FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token_hash=? AND sessions.expires_at>?",
+                                 (token_hash, int(time.time()))).fetchone()
+            if row is None:
+                self.send_json(401, {"error": "invalid or expired session"})
+                return None
+            return row[0], row[1]
+        except sqlite3.Error:
+            self.send_json(500, {"error": "could not validate session"})
+            return None
+
+    def create_post(self) -> None:
+        content_type = self.headers.get("Content-Type", "")
+        if not content_type.lower().startswith("multipart/form-data"):
+            self.send_json(415, {"error": "multipart/form-data is required"})
+            return
+        body = self.read_body(MAX_REQUEST_BYTES)
+        if body is None:
+            return
+        try:
+            envelope = (b"Content-Type: " + content_type.encode("ascii") + b"\r\nMIME-Version: 1.0\r\n\r\n" + body)
+            message = BytesParser(policy=policy.default).parsebytes(envelope)
+            if not message.is_multipart():
+                raise ValueError("invalid multipart body")
+            fields: dict[str, bytes] = {}
+            file_bytes: bytes | None = None
+            original_filename: str | None = None
+            for part in message.iter_parts():
+                name = part.get_param("name", header="content-disposition")
+                if not name or name not in {"caption", "hashtags", "file"}:
+                    continue

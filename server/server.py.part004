@@ -1,0 +1,75 @@
+                with sqlite3.connect(DB_PATH, timeout=5) as db:
+                    db.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash,))
+                self.send_json(200, {"ok": True})
+            except sqlite3.Error:
+                self.send_json(500, {"error": "could not end session"})
+            return
+        if path == "/posts":
+            if self.auth_user() is None:
+                return
+            self.create_post()
+            return
+        if re.fullmatch(r"/posts/([1-9][0-9]*)/edit", path):
+            self.do_PATCH()
+            return
+        match = re.fullmatch(r"/posts/([1-9][0-9]*)/view", path)
+        if match:
+            try:
+                with sqlite3.connect(DB_PATH, timeout=5) as db:
+                    cur = db.execute("UPDATE posts SET views = views + 1 WHERE id = ?", (int(match.group(1)),))
+                    if cur.rowcount == 0:
+                        self.send_json(404, {"error": "post not found"})
+                    else:
+                        views = db.execute("SELECT views FROM posts WHERE id = ?", (int(match.group(1)),)).fetchone()[0]
+                        self.send_json(200, {"id": int(match.group(1)), "views": views})
+            except sqlite3.Error:
+                self.send_json(500, {"error": "could not update view count"})
+            return
+        self.send_json(404, {"error": "not found"})
+
+    def read_json(self) -> dict | None:
+        if not self.headers.get("Content-Type", "").lower().startswith("application/json"):
+            self.send_json(415, {"error": "application/json is required"})
+            return None
+        body = self.read_body(MAX_JSON_BYTES)
+        if body is None:
+            return None
+        try:
+            value = json.loads(body.decode("utf-8"))
+            if not isinstance(value, dict):
+                raise ValueError("JSON object is required")
+            return value
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            self.send_json(400, {"error": "invalid JSON object"})
+            return None
+
+    def auth_register(self) -> None:
+        payload = self.read_json()
+        if payload is None:
+            return
+        if set(payload) != {"username", "password"}:
+            self.send_json(400, {"error": "username and password are required"})
+            return
+        try:
+            username = clean_text(payload["username"], "username", MAX_USERNAME_CHARS, required=True)
+            key = username_key(username)
+            salt, password_hash = hash_password(payload["password"])
+        except ValueError as exc:
+            self.send_json(400, {"error": str(exc)})
+            return
+        try:
+            with sqlite3.connect(DB_PATH, timeout=5) as db:
+                cur = db.execute("INSERT INTO users(username,username_key,password_salt,password_hash) VALUES(?,?,?,?)",
+                                 (username, key, salt, password_hash))
+                user_id = cur.lastrowid
+                token = issue_session(db, user_id)
+            self.send_json(201, {"user_id": user_id, "username": username, "token": token})
+        except sqlite3.IntegrityError:
+            self.send_json(409, {"error": "username is already registered"})
+        except sqlite3.Error:
+            self.send_json(500, {"error": "could not create account"})
+
+    def auth_login(self) -> None:
+        payload = self.read_json()
+        if payload is None:
+            return
