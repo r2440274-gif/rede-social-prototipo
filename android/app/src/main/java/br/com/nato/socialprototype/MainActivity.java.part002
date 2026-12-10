@@ -1,0 +1,32 @@
+        ImageView avatar = new ImageView(this); avatar.setScaleType(ImageView.ScaleType.CENTER_CROP); avatar.setBackground(round(PINK, 90)); avatar.setClipToOutline(true);
+        LinearLayout.LayoutParams avp = new LinearLayout.LayoutParams(dp(54), dp(54)); avp.rightMargin = dp(12); profileCard.addView(avatar, avp);
+        if (profileImageUri != null) loadUriInto(profileImageUri, avatar, 256);
+        else avatar.setImageDrawable(round(PINK, 90));
+        LinearLayout ptxt = new LinearLayout(this); ptxt.setOrientation(LinearLayout.VERTICAL);
+        ptxt.addView(text(prefs.getString("accountName", prefs.getString("name", "Nato")), 17, TEXT, true));
+        String bio = prefs.getString("bio", "Adicione uma bio no seu perfil."); ptxt.addView(text(bio.isEmpty() ? "Adicione uma bio no seu perfil." : bio, 13, MUTED, false)); profileCard.addView(ptxt, new LinearLayout.LayoutParams(0,-2,1));
+        Button edit = button("Editar"); edit.setOnClickListener(v -> profileDialog()); profileCard.addView(edit); page.addView(profileCard);
+        LinearLayout publish = panel(); publish.setOrientation(LinearLayout.VERTICAL); publish.setPadding(dp(16), dp(15), dp(16), dp(15));
+        publish.addView(text("Compartilhe algo", 18, TEXT, true));
+        publish.addView(text("Foto, vídeo ou GIF • legenda e hashtags opcionais", 13, MUTED, false));
+        Button post = button("＋  Nova publicação"); post.setOnClickListener(v -> publishDialog()); LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-1, dp(48)); pp.topMargin = dp(12); publish.addView(post, pp); page.addView(publish);
+        LinearLayout feedHead = row(); feedHead.setGravity(Gravity.CENTER_VERTICAL); feedHead.setPadding(0, dp(22), 0, dp(8));
+        feedHead.addView(text("Feed", 21, TEXT, true), new LinearLayout.LayoutParams(0,-2,1));
+        Button refresh = button("Atualizar"); refresh.setOnClickListener(v -> loadFeed()); feedHead.addView(refresh); page.addView(feedHead);
+        status = text("Configure a URL da API para carregar publicações.", 13, MUTED, false); status.setPadding(0, dp(6), 0, dp(8)); page.addView(status);
+        feed = new LinearLayout(this); feed.setOrientation(LinearLayout.VERTICAL); page.addView(feed);
+        String base = prefs.getString("api", ""); if (!base.isEmpty()) loadFeed();
+    }
+
+    private void settingsDialog() {
+        EditText input = new EditText(this); input.setSingleLine(true); input.setText(prefs.getString("api", "")); input.setHint("https://seu-servidor.example/api"); input.setTextColor(TEXT); input.setHintTextColor(MUTED);
+        new AlertDialog.Builder(this).setTitle("Servidor da API").setMessage("Informe a URL base (sem barra final). Ex.: https://exemplo.com/api").setView(input)
+            .setNegativeButton("Cancelar", null).setNeutralButton("Limpar", (d,w) -> { prefs.edit().remove("api").apply(); feed.removeAllViews(); status.setText("URL removida. Nenhum dado online será mostrado."); })
+            .setPositiveButton("Salvar e conectar", (d,w) -> { String base = input.getText().toString().trim().replaceAll("/+$", "");
+                try { validateBase(base); prefs.edit().putString("api", base).remove("authToken").remove("accountId").remove("accountName").apply(); showHome(); }
+                catch(Exception e) { toast(safeError(e)); }
+            }).show();
+    }
+
+    private void accountDialog() {
+        if (!prefs.getString("authToken", "").isEmpty()) {

@@ -1,0 +1,71 @@
+package br.com.nato.socialprototype;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Rect;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.text.InputType;
+import android.widget.LinearLayout;
+import android.widget.MediaController;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.VideoView;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class MainActivity extends Activity {
+    private static final int PICK_MEDIA = 41;
+    private static final int PICK_PROFILE = 42;
+    private static final int BG = Color.rgb(18,13,25), PANEL = Color.rgb(34,26,43), TEXT = Color.rgb(248,243,250), MUTED = Color.rgb(177,164,185), PINK = Color.rgb(240,77,134);
+    private SharedPreferences prefs;
+    private final ExecutorService net = Executors.newSingleThreadExecutor();
+    private final ExecutorService images = Executors.newFixedThreadPool(2);
+    private LinearLayout page, feed;
+    private ScrollView rootScroll;
+    private final Set<String> viewsSent = new HashSet<>();
+    private TextView status;
+    private int pickerAction = 0;
+    private Uri profileImageUri;
+
+    @Override public void onCreate(Bundle b) {
+        super.onCreate(b); prefs = getSharedPreferences("profile", MODE_PRIVATE);
+        profileImageUri = parseUri(prefs.getString("profileImage", ""));
+        showHome();
+    }
+
+    private void showHome() {
+        ScrollView scroll = new ScrollView(this); rootScroll = scroll; scroll.setFillViewport(true); scroll.setBackgroundColor(BG);
+        scroll.setOnScrollChangeListener((View v, int x, int y, int oldX, int oldY) -> markVisiblePosts());
+        page = new LinearLayout(this); page.setOrientation(LinearLayout.VERTICAL); page.setPadding(dp(18), dp(18), dp(18), dp(28)); scroll.addView(page); setContentView(scroll);
+        LinearLayout top = row(); top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView brand = text("entrelace", 26, TEXT, true); top.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
+        Button settings = button("⚙"); settings.setOnClickListener(v -> settingsDialog()); top.addView(settings);
+        Button account = button(prefs.getString("accountName", "Conta")); account.setOnClickListener(v -> accountDialog()); top.addView(account);
+        Button profile = button("Perfil"); profile.setOnClickListener(v -> profileDialog()); top.addView(profile); page.addView(top);
+        TextView strap = text("Um espaço 18+ para compartilhar momentos.", 14, MUTED, false); strap.setPadding(0, dp(5), 0, dp(16)); page.addView(strap);
+        LinearLayout profileCard = panel(); profileCard.setGravity(Gravity.CENTER_VERTICAL);
