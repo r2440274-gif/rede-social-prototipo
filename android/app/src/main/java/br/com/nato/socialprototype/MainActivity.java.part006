@@ -1,0 +1,45 @@
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1,-2); cp.bottomMargin=dp(12); feed.addView(card,cp); card.setTag(id);
+        card.postDelayed(this::markVisiblePosts, 350);
+    }
+
+    private void markVisiblePosts() {
+        if (feed == null) return;
+        for (int i=0;i<feed.getChildCount();i++) {
+            View card = feed.getChildAt(i); Object tag=card.getTag(); String id=tag==null?"":String.valueOf(tag);
+            Rect rect=new Rect();
+            if (id.isEmpty() || viewsSent.contains(id) || !card.getGlobalVisibleRect(rect) || rect.height()<dp(80)) continue;
+            viewsSent.add(id);
+            net.execute(() -> { try { request("POST", "/posts/" + encodePath(id) + "/view", null, null, null); } catch(Exception ignored) { viewsSent.remove(id); } });
+        }
+    }
+
+    private void editPost(String id, String oldCaption, String oldTags) {
+        if (id.isEmpty()) { toast("Esta publicação não tem um identificador válido."); return; }
+        LinearLayout form = new LinearLayout(this); form.setOrientation(LinearLayout.VERTICAL);
+        EditText c = field("Legenda", oldCaption); c.setSingleLine(false); c.setMinLines(2);
+        EditText t = field("Hashtags", oldTags); t.setSingleLine(false); form.addView(c); form.addView(t);
+        new AlertDialog.Builder(this).setTitle("Editar texto").setMessage("A mídia não será alterada.").setView(form).setNegativeButton("Cancelar",null)
+            .setPositiveButton("Salvar",(d,w) -> { JSONObject body = new JSONObject(); try { body.put("caption", c.getText().toString()); body.put("hashtags", t.getText().toString()); } catch(Exception ignored) {} patchPost(id,body); }).show();
+    }
+
+    private void uploadPost(Uri uri, JSONObject fields) {
+        status.setText("Enviando publicação…"); net.execute(() -> {
+            try { request("POST", "/posts", fields, uri, null); runOnUiThread(() -> { toast("Publicação enviada."); loadFeed(); }); }
+            catch(Exception e) { runOnUiThread(() -> { status.setText("Falha ao publicar: " + safeError(e)); }); }
+        });
+    }
+    private void patchPost(String id, JSONObject body) {
+        net.execute(() -> { try { request("POST", "/posts/" + encodePath(id) + "/edit", body, null, null); runOnUiThread(() -> { toast("Texto atualizado."); loadFeed(); }); }
+            catch(Exception e) { runOnUiThread(() -> toast("Falha ao editar: " + safeError(e))); } });
+    }
+
+    private String request(String method, String path, JSONObject json, Uri file, String ignored) throws Exception {
+        String base = prefs.getString("api", "").replaceAll("/+$", ""); if (base.isEmpty()) throw new Exception("Configure a URL da API.");
+        validateBase(base);
+        HttpURLConnection c = (HttpURLConnection)new URL(base + path).openConnection(); c.setRequestMethod(method); c.setConnectTimeout(12000); c.setReadTimeout(20000); c.setUseCaches(false);
+        try {
+            String token = ignored != null ? ignored : prefs.getString("authToken", ""); if (!token.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + token);
+            if (file != null) {
+                String boundary = "----SocialBoundary" + System.currentTimeMillis(); c.setDoOutput(true); c.setRequestProperty("Content-Type", "multipart/form-data; boundary="+boundary);
+                try (DataOutputStream out = new DataOutputStream(c.getOutputStream())) {
+                    String[] names = {"caption","hashtags"};

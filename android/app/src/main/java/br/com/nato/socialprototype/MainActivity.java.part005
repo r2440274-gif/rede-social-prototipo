@@ -1,0 +1,37 @@
+        status.setText("Conectando ao servidor…"); feed.removeAllViews();
+        net.execute(() -> {
+            try {
+                JSONArray posts = new JSONArray(request("GET", "/posts", null, null, null));
+                runOnUiThread(() -> {
+                    feed.removeAllViews();
+                    if (posts.length() == 0) { status.setText("Ainda não há publicações no servidor."); return; }
+                    status.setText(posts.length() + (posts.length() == 1 ? " publicação" : " publicações"));
+                    for (int i=0;i<posts.length();i++) { JSONObject p = posts.optJSONObject(i); if (p != null) addPost(p); }
+                });
+            } catch(Exception e) { runOnUiThread(() -> { feed.removeAllViews(); status.setText("Não foi possível carregar: " + safeError(e)); }); }
+        });
+    }
+
+    private void addPost(JSONObject p) {
+        String id = p.optString("id", ""), username = p.optString("username", "Usuário"), caption = p.optString("caption", ""), tags = hashtags(p.opt("hashtags"));
+        String mediaUrl = p.optString("media_url", ""), mediaType = p.optString("media_type", "image"); int views = p.optInt("views", 0);
+        boolean owns = !prefs.getString("authToken", "").isEmpty() && p.optInt("author_id", -1) == prefs.getInt("accountId", -2);
+        LinearLayout card = panel(); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(dp(14),dp(14),dp(14),dp(14));
+        LinearLayout head = row(); head.setGravity(Gravity.CENTER_VERTICAL); head.addView(text(username, 16, TEXT, true), new LinearLayout.LayoutParams(0,-2,1));
+        TextView heart = text("♥", 25, PINK, true); head.addView(heart); card.addView(head);
+        if (!mediaUrl.isEmpty()) {
+            String full = resolveMedia(mediaUrl);
+            if (mediaType.toLowerCase().contains("video")) {
+                VideoView vv = new VideoView(this); LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(-1, dp(240)); vp.topMargin=dp(10); card.addView(vv,vp);
+                MediaController controls = new MediaController(this); controls.setAnchorView(vv); vv.setMediaController(controls);
+                try { vv.setVideoURI(Uri.parse(full)); vv.setOnPreparedListener(mp -> { mp.setLooping(true); }); vv.setOnErrorListener((mp,what,extra) -> { toast("Não foi possível reproduzir este vídeo."); return true; }); } catch(Exception ignored) {}
+            } else {
+                ImageView image = new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_CROP); image.setBackground(round(Color.rgb(48,38,58),16)); image.setClipToOutline(true);
+                LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(-1, dp(240)); ip.topMargin=dp(10); card.addView(image,ip); loadRemoteImage(full,image);
+            }
+        }
+        if (!caption.isEmpty()) { TextView c = text(caption, 15, TEXT, false); c.setPadding(0,dp(10),0,0); card.addView(c); }
+        if (!tags.isEmpty()) { TextView t = text(tags, 14, PINK, false); t.setPadding(0,dp(5),0,0); card.addView(t); }
+        LinearLayout footer = row(); footer.setGravity(Gravity.CENTER_VERTICAL); footer.setPadding(0,dp(8),0,0);
+        footer.addView(text("♥", 20, PINK, true)); TextView count = text("  " + views + " visualizações", 13, MUTED, false); footer.addView(count,new LinearLayout.LayoutParams(0,-2,1));
+        if (owns) { Button edit = button("Editar texto"); edit.setOnClickListener(v -> editPost(id,caption,tags)); footer.addView(edit); } card.addView(footer);
