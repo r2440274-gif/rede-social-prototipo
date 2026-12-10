@@ -1,0 +1,84 @@
+    if any(ord(ch) < 32 and ch not in "\t\n\r" for ch in value):
+        raise ValueError(f"{field} contains unsupported control characters")
+    return value
+
+
+def parse_hashtags(value: object) -> list[str]:
+    if isinstance(value, list):
+        parts = value
+    elif isinstance(value, str):
+        parts = re.split(r"[\s,]+", value)
+    else:
+        raise ValueError("hashtags must be text or an array")
+    result: list[str] = []
+    for raw in parts:
+        if not isinstance(raw, str):
+            raise ValueError("each hashtag must be text")
+        tag = raw.strip().lstrip("#").strip()
+        if not tag:
+            continue
+        if len(tag) > MAX_HASHTAG_CHARS:
+            raise ValueError(f"hashtags must be at most {MAX_HASHTAG_CHARS} characters each")
+        if any(ord(ch) < 32 for ch in tag):
+            raise ValueError("hashtags contain unsupported control characters")
+        if tag not in result:
+            result.append(tag)
+        if len(result) > MAX_HASHTAGS:
+            raise ValueError(f"a maximum of {MAX_HASHTAGS} hashtags is allowed")
+    return result
+
+
+def detect_media(data: bytes, extension: str) -> str | None:
+    if extension in (".jpg", ".jpeg") and data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if extension == ".png" and data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if extension == ".gif" and data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if extension == ".webp" and len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if extension == ".mp4" and len(data) >= 12 and data[4:8] == b"ftyp":
+        return "video/mp4"
+    if extension == ".webm" and data.startswith(b"\x1a\x45\xdf\xa3"):
+        return "video/webm"
+    return None
+
+
+
+def username_key(value: str) -> str:
+    value = clean_text(value, "username", MAX_USERNAME_CHARS, required=True)
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,40}", value):
+        raise ValueError("username must be 3-40 letters, numbers, dots, underscores or hyphens")
+    return value.casefold()
+
+
+def hash_password(password: str, salt: bytes | None = None) -> tuple[bytes, bytes]:
+    if not isinstance(password, str) or not MIN_PASSWORD_CHARS <= len(password) <= MAX_PASSWORD_CHARS:
+        raise ValueError(f"password must be {MIN_PASSWORD_CHARS}-{MAX_PASSWORD_CHARS} characters")
+    salt = salt or secrets.token_bytes(16)
+    return salt, hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ROUNDS)
+
+
+def issue_session(db: sqlite3.Connection, user_id: int) -> str:
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
+    db.execute("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)",
+               (token_hash, user_id, int(time.time()) + SESSION_SECONDS))
+    return token
+
+
+def json_bytes(value: object) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "LocalSocialPrototype/0.1"
+    sys_version = ""
+
+    def log_message(self, fmt: str, *args: object) -> None:
+        # Do not log post bodies or user-provided values.
+        print(f"[{self.log_date_time_string()}] {self.client_address[0]} {fmt % args}")
+
+    def send_json(self, status: int, value: object) -> None:
+        body = json_bytes(value)
+        self.send_response(status)
